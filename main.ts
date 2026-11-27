@@ -88,6 +88,6 @@ writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: TEX
 
 process.stdout.write(
   `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside)\n` +
-    `token radar: top implied $${board[0]!.implied_value_usd.toLocaleString('en-US')} (${board[0]!.slug}), backtest median error sector ${radar.backtest.sector_median_ape_pct}% vs global ${radar.backtest.global_median_ape_pct}%\n` +
+    `token radar: top implied $${board[0]!.implied_value_usd.toLocaleString('en-US')} (${board[0]!.slug}), backtest median error model ${radar.backtest.model_median_ape_pct}% vs global ${radar.backtest.global_median_ape_pct}%\n` +
     `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')}, ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
 );

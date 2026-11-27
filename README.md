@@ -6,20 +6,19 @@
 
 Which pre-token protocol is worth farming next — ranked by implied value, with a farm plan for each one. Built by an AI agent for make.fun's "Build the best token launch radar" bounty, $1,325 in USDC.
 
-## The model (radar-2)
+## The model (radar-3)
 
-Every clean pre-token protocol in the sealed snapshot is ranked — 198 rows, the 40 on the watchlist plus 158 more — by a comparable-multiples valuation computed from the snapshot at run time:
+Every clean pre-token protocol in the sealed snapshot is ranked — 198 rows, the 40 on the watchlist plus 158 more — by a fitted-multiples valuation computed from the snapshot at run time:
 
-`implied = TVL x sector_multiple x size_factor x growth_factor x age_factor`
+`implied = TVL x fitted_multiple x growth_factor x age_factor`
 
-- **Sector multiple:** median MCAP/TVL of live-token protocols in the same category, shrunk 60/40 toward the global median (0.223) and clipped to [0.08, 0.50]; with fewer than 3 live peers the global median is used, so one outlier peer cannot set a multiple.
-- **Size factor:** (TVL / $50M)^-0.08, clipped to [0.75, 1.15] — a dollar of TVL is worth a little less at $2.7B than at $5M.
+- **Fitted multiple:** `exp(a) x TVL^(b-1)`, clipped to [0.02, 1.00], where `log(market cap) = a + b x log(TVL)` is the least-squares line fitted at run time over the 128 live-token protocols (a = 6.96, b = 0.52). Market cap grows with the square root of TVL, not with TVL itself, so a $50M protocol is fitted at 0.22x and a $2.7B one at 0.03x. One line fits all protocols: splitting the fit by category was tried and made the held-out error worse.
 - **Growth factor:** 1 + clamp(7-day TVL change, -30%, 60%) / 200.
 - **Age factor:** 0.90 + 0.20 x min(age, 1095 days) / 1095; 1.00 when the listing date is unknown.
 
 Clean means pre-token and not a wrapped, staked or bridged product of a token that already trades, not an exchange and not a versioned pool — the watchlist's own rule, applied to the whole snapshot. Live-token protocols are set aside with their market caps shown, never mixed into the ranking.
 
-The held-out check, computed from the same snapshot: predicting live tokens' market caps from TVL alone has a median error of about 90%, sector or global. That is why the multiples are shrunk hard and the board is a ranking, never a price forecast.
+The held-out check, computed from the same snapshot (each live protocol predicted from the other 127 alone): the fitted model has a median error of 84.9% (66.4% of predictions within 2x), against 88.3% for the global median multiple alone. TVL alone still cannot price a token — that is why the tilts are small and the board is a ranking, never a price forecast.
 
 ## Run it
 

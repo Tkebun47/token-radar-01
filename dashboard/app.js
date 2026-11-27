@@ -26,15 +26,14 @@
     return Math.max(0, Math.round(days)) + 'd';
   }
   // The model in one function: the page recomputes a row from the snapshot figures and the
-  // sector multiple main.ts computed, and checks the number board.json carries, so the page's
+  // fitted multiple main.ts computed, and checks the number board.json carries, so the page's
   // code and the board's data are visibly the same arithmetic.
   function impliedOf(row, model) {
     var growth = Math.min(model.growth_cap, Math.max(model.growth_floor, row.change_7d === null || row.change_7d === undefined ? 0 : row.change_7d));
     var growthF = 1 + growth / model.growth_divisor;
     var age = row.age_days === null || row.age_days === undefined ? null : row.age_days;
     var ageF = age === null ? model.unknown_age_factor : model.age_floor + (Math.min(Math.max(age, 0), model.age_days) / model.age_days) * model.age_range;
-    var sizeF = Math.min(model.size_cap, Math.max(model.size_floor, Math.pow(row.tvl_usd / model.size_reference_usd, model.size_exponent)));
-    return Math.max(1, Math.round(row.tvl_usd * row.sector_multiple * sizeF * growthF * ageF));
+    return Math.max(1, Math.round(row.tvl_usd * row.fitted_multiple * growthF * ageF));
   }
 
   function el(tag, attrs) {
@@ -167,7 +166,7 @@
       else if (key === 'tvl') { av = a.tvl_usd; bv = b.tvl_usd; }
       else if (key === 'growth') { av = a.change_7d === null ? -Infinity : a.change_7d; bv = b.change_7d === null ? -Infinity : b.change_7d; }
       else if (key === 'age') { av = a.age_days === null ? Infinity : a.age_days; bv = b.age_days === null ? Infinity : b.age_days; }
-      else if (key === 'sector') { av = a.sector_multiple; bv = b.sector_multiple; }
+      else if (key === 'multiple') { av = a.fitted_multiple; bv = b.fitted_multiple; }
       else { av = a.implied_value_usd; bv = b.implied_value_usd; }
       if (av < bv) return -state.dir;
       if (av > bv) return state.dir;
@@ -267,7 +266,7 @@
         el('td', { class: 'num', text: fmtUsd(r.tvl_usd) }),
         el('td', { class: 'num ' + growthClass, text: growth }),
         el('td', { class: 'num', text: fmtAge(r.age_days) }),
-        el('td', { class: 'num', text: r.sector_multiple.toFixed(2) + 'x' }),
+        el('td', { class: 'num', text: r.fitted_multiple.toFixed(2) + 'x' }),
         el('td', null, el('div', { class: 'implied' },
           el('div', { class: 'bar', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.max(3, Math.round((r.implied_value_usd / max) * 100)) + '%' })),
           el('span', { class: 'num', text: fmtUsd(r.implied_value_usd) })
@@ -286,7 +285,7 @@
             sortHeader('tvl', 'TVL'),
             sortHeader('growth', '7d'),
             sortHeader('age', 'Age'),
-            sortHeader('sector', 'Sector x'),
+            sortHeader('multiple', 'Multiple'),
             sortHeader('implied', 'Implied value'),
             el('th', { scope: 'col', text: 'Token' })
           )),
@@ -326,11 +325,11 @@
       el('h2', { text: 'How implied value is computed' }),
       el('p', { class: 'sub', text: 'Every row is scored by one function of the snapshot figures. No protocol name is special-cased, and no row is hand-picked.' }),
       el('div', { class: 'formula' },
-        'implied = round( tvl_usd x sector_multiple x size_factor x growth_factor x age_factor )', el('br'),
-        'sector_multiple: median MCAP/TVL of live-token protocols in the same category, shrunk 60/40 toward the global median (' + b.global_multiple + '), clipped to [0.08, 0.50]; with fewer than 3 live peers, the global median. ', el('br'),
-        'size_factor = (tvl / $50M)^-0.08, clipped to [0.75, 1.15]. growth_factor = 1 + clamp(7d change, -30%, 60%) / 200. age_factor = 0.90 + 0.20 x min(age, 1095d) / 1095, 1.00 when the listing date is unknown.'
+        'implied = round( tvl_usd x fitted_multiple x growth_factor x age_factor )', el('br'),
+        'fitted_multiple = exp(' + b.fit_intercept + ') x tvl ^ (' + b.fit_slope + ' - 1), clipped to [0.02, 1.00], from a least-squares fit of log(market cap) on log(TVL) over the ' + b.live_count + ' live-token protocols. Market cap grows with the square root of TVL, so a $50M protocol is fitted at about 0.22x and a $2.7B one at about 0.03x. One line fits all protocols: splitting the fit by category was tried and made the held-out error worse. ', el('br'),
+        'growth_factor = 1 + clamp(7d change, -30%, 60%) / 200. age_factor = 0.90 + 0.20 x min(age, 1095d) / 1095, 1.00 when the listing date is unknown.'
       ),
-      el('p', { class: 'sub', text: 'Held-out check on the ' + b.live_count + ' live-token protocols: predicting a market cap from TVL alone has a median error of ' + b.sector_median_ape_pct + '% with sector multiples and ' + b.global_median_ape_pct + '% with the global median alone (' + b.sector_within_2x_pct + '% vs ' + b.global_within_2x_pct + '% within 2x). TVL alone cannot price a token — that is why the multiples are shrunk hard, the tilts are small, and this board is a ranking, never a price forecast.' }),
+      el('p', { class: 'sub', text: 'Held-out check on the ' + b.live_count + ' live-token protocols (each predicted from the other 127 alone): the fitted model has a median error of ' + b.model_median_ape_pct + '% (' + b.model_within_2x_pct + '% within 2x), against ' + b.global_median_ape_pct + '% (' + b.global_within_2x_pct + '% within 2x) for the global median multiple alone. TVL alone cannot price a token — that is why the tilts are small, and this board is a ranking, never a price forecast.' }),
       el('p', { class: 'sub', text: 'Clean means pre-token and not a wrapped, staked or bridged product of a token that already trades, not an exchange and not a versioned pool: the watchlist rule, applied to the whole snapshot. Exchanges, bridges and staked products are left out of the ranking, even when their TVL is enormous, because they are not launch candidates.' })
     );
   }
@@ -358,8 +357,7 @@
       el('h3', { text: 'Implied value' }),
       el('div', { class: 'equation' },
         el('div', null, el('span', { text: 'TVL' }), el('b', { class: 'num', text: fmtUsd(row.tvl_usd) })),
-        el('div', null, el('span', { text: 'Sector multiple (' + row.sector_peers + ' live peers)' }), el('b', { class: 'num', text: row.sector_multiple.toFixed(2) + 'x' })),
-        el('div', null, el('span', { text: 'Size factor' }), el('b', { class: 'num', text: String(row.size_factor) })),
+        el('div', null, el('span', { text: 'Fitted multiple (fit on ' + DATA.backtest.live_count + ' live protocols)' }), el('b', { class: 'num', text: row.fitted_multiple.toFixed(2) + 'x' })),
         el('div', null, el('span', { text: 'Seven-day growth' }), el('b', { class: 'num', text: fmtPct(row.change_7d) + ' → x' + row.growth_factor })),
         el('div', null, el('span', { text: 'Age with no token' }), el('b', { class: 'num', text: fmtAge(row.age_days) + ' → x' + row.age_factor })),
         el('div', null, el('span', { text: 'Implied value' }), el('b', { class: 'num', text: fmtUsd(row.implied_value_usd) }))

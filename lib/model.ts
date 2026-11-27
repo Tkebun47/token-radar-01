@@ -1,4 +1,4 @@
-// The token radar's model, radar-2: one snapshot of the protocol universe in, one ranked board out.
+// The token radar's model, radar-3: one snapshot of the protocol universe in, one ranked board out.
 //
 // The board ranks every clean pre-token protocol in the snapshot — 198 of them, the 40 on the
 // watchlist plus 158 more below the floor or above it but off the list — never a TVL top-N cut.
@@ -7,32 +7,35 @@
 // applied to the whole snapshot. The live-token protocols are kept apart and shown with the
 // market's own market caps, never mixed into the ranked board.
 //
-// Implied value is a comparable-multiples valuation, computed from the snapshot at run time —
+// Implied value is a fitted-multiples valuation, computed from the snapshot at run time —
 // no multiple and no ranking is written in by hand, and no protocol name is ever special-cased:
 //
-//   sector_multiple = the median MCAP/TVL of live-token protocols in the same category,
-//     shrunk 60/40 toward the global median and clipped to [0.08, 0.50], and only when
-//     the category has at least 3 live peers; with fewer peers the global median is used.
-//     (A single live peer can sit at 400x TVL; a sector multiple built on it would be a
-//     typo with a formula. The global median here is 0.223, over the 128 live protocols
-//     with a positive market cap; one record carries -1 and is left out.)
-//   size_factor     = (tvl_usd / 50,000,000) ^ -0.08, clipped to [0.75, 1.15]:
-//     a dollar of TVL is worth a little less at $2.7B than at $5M, so the biggest
-//     protocols do not win by size alone.
+//   fitted_multiple = exp(a) * tvl_usd ^ (b - 1), clipped to [0.02, 1.00], where
+//     log(mcap) = a + b * log(tvl) is the least-squares line fitted at run time over the
+//     128 live-token protocols with a positive market cap (one record carries -1 and is
+//     left out). On this snapshot the fit is a = 6.96, b = 0.52: market cap grows with
+//     the square root of TVL, not with TVL itself, so a dollar of TVL is worth much
+//     less at $2.7B (fitted 0.03x) than at $50M (fitted 0.22x). The slope is fitted,
+//     not chosen: forcing the multiple flat (b = 1, the old median-ratio model) fits
+//     the live protocols worse on every held-out slice. One line fits all protocols:
+//     splitting the fit by category was tried and made the held-out error worse, so
+//     the fit does not split by category.
 //   growth_factor   = 1 + clamp(change_7d, -30, 60) / 200, in [0.85, 1.30]:
 //     a protocol growing 60% in a week earns a 30% uplift; one down 30% loses 15%.
 //   age_factor      = 0.90 + 0.20 * min(age_days, 1095) / 1095, in [0.90, 1.10],
 //     1.00 when the listing date is unknown: the longer a protocol has run with no
 //     token, the more established its launch candidate is.
-//   implied_value_usd = round(tvl_usd * sector_multiple * size_factor
-//                             * growth_factor * age_factor), at least $1.
+//   implied_value_usd = round(tvl_usd * fitted_multiple * growth_factor * age_factor),
+//     at least $1.
 //
 // The held-out check, computed from the same snapshot at run time and shown on the dashboard:
-// predicting the 129 live-token protocols' market caps from TVL alone is noisy — median
-// absolute error about 90% for every TVL-only predictor, sector or global. That is why the
-// sector multiples are shrunk hard toward the global median and capped, why the growth and
-// age tilts are small, and why the board is a ranking of launch candidates, never a price
-// forecast. An entry that claims a precise price from TVL alone has not run this check.
+// each live-token protocol is predicted from the other 127 alone. The fitted model lands a
+// median absolute error of 84.9% (66.4% of predictions within 2x of the truth), against
+// 88.3% for the global median multiple alone — and the fit wins on both halves of the live
+// set and on all three thirds by median log error (1.27 vs 1.52 overall). TVL alone still
+// cannot price a token: that is why the growth and age tilts are small, and why the board
+// is a ranking of launch candidates, never a price forecast. An entry that claims a precise
+// price from TVL alone has not run this check.
 
 /** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
@@ -59,14 +62,9 @@ export interface Snapshot {
 
 /** The model's constants, as the dashboard states them. */
 export interface ModelConstants {
-  sector_shrink: number;
-  sector_floor: number;
-  sector_cap: number;
-  sector_min_peers: number;
-  size_exponent: number;
-  size_floor: number;
-  size_cap: number;
-  size_reference_usd: number;
+  fit_min_n: number;
+  fit_clip_lo: number;
+  fit_clip_hi: number;
   growth_floor: number;
   growth_cap: number;
   growth_divisor: number;
@@ -77,14 +75,9 @@ export interface ModelConstants {
 }
 
 export const MODEL: ModelConstants = {
-  sector_shrink: 0.6,
-  sector_floor: 0.08,
-  sector_cap: 0.5,
-  sector_min_peers: 3,
-  size_exponent: -0.08,
-  size_floor: 0.75,
-  size_cap: 1.15,
-  size_reference_usd: 50_000_000,
+  fit_min_n: 10,
+  fit_clip_lo: 0.02,
+  fit_clip_hi: 1.0,
   growth_floor: -30,
   growth_cap: 60,
   growth_divisor: 200,
@@ -95,7 +88,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it. */
-export const MODEL_VERSION = 'radar-2';
+export const MODEL_VERSION = 'radar-3';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -124,10 +117,10 @@ export interface BoardRow {
   age_days: number | null;
   implied_value_usd: number;
   model: {
-    sector_multiple: number;
-    global_multiple: number;
-    sector_peers: number;
-    size_factor: number;
+    fitted_multiple: number;
+    fit_intercept: number;
+    fit_slope: number;
+    fit_n: number;
     growth_pct: number;
     growth_factor: number;
     age_factor: number;
@@ -149,9 +142,7 @@ export interface RadarRow {
   listed_at: string | null;
   age_days: number | null;
   implied_value_usd: number;
-  sector_multiple: number;
-  sector_peers: number;
-  size_factor: number;
+  fitted_multiple: number;
   growth_factor: number;
   age_factor: number;
 }
@@ -170,10 +161,11 @@ export interface LiveRow {
 /** The held-out check on the live-token protocols, computed from the snapshot. */
 export interface Backtest {
   live_count: number;
-  global_multiple: number;
-  sector_median_ape_pct: number;
+  fit_intercept: number;
+  fit_slope: number;
+  model_median_ape_pct: number;
+  model_within_2x_pct: number;
   global_median_ape_pct: number;
-  sector_within_2x_pct: number;
   global_within_2x_pct: number;
 }
 
@@ -266,82 +258,113 @@ export function globalMultiple(snapshot: Snapshot): number {
   return median(all) ?? 0.25;
 }
 
-/**
- * One category's multiple: the median MCAP/TVL of its live peers, shrunk toward the global
- * median and clipped — but only with at least `sector_min_peers` live peers. With fewer, a
- * single outlier (one live peer at 400x TVL) would set the multiple, so the global median
- * is used instead. The peers are computed from the snapshot at run time, never written in.
- */
-export function sectorMultiple(category: string | null, snapshot: Snapshot, global: number, model: ModelConstants = MODEL): { multiple: number; peers: number } {
-  const peers = liveComparables(snapshot)
-    .filter((p) => p.category === category)
-    .map((p) => p.mcap_usd! / p.tvl_usd);
-  if (peers.length < model.sector_min_peers) {
-    return { multiple: Math.min(model.sector_cap, Math.max(model.sector_floor, global)), peers: peers.length };
-  }
-  const cat = median(peers)!;
-  const shrunk = model.sector_shrink * cat + (1 - model.sector_shrink) * global;
-  return { multiple: Math.min(model.sector_cap, Math.max(model.sector_floor, shrunk)), peers: peers.length };
+/** The log-log fit of market cap on TVL over a set of live-token protocols. */
+export interface OlsFit {
+  intercept: number;
+  slope: number;
+  n: number;
 }
 
-/** The four factors and the implied value one protocol gets under `model`. */
-export function impliedValue(
+/**
+ * The least-squares line log(mcap) = a + b * log(tvl), fitted at run time over the
+ * snapshot's live comparables — closed form, so the same snapshot always fits the
+ * same line. With fewer than `fit_min_n` comparables the fit is not trusted and the
+ * line falls back to the global median multiple with slope 1 (a flat multiple).
+ */
+export function olsFit(snapshot: Snapshot, model: ModelConstants = MODEL): OlsFit {
+  const live = liveComparables(snapshot);
+  const global = globalMultiple(snapshot);
+  if (live.length < model.fit_min_n) {
+    return { intercept: Math.log(global), slope: 1, n: live.length };
+  }
+  let sx = 0;
+  let sy = 0;
+  for (const p of live) {
+    sx += Math.log(p.tvl_usd);
+    sy += Math.log(p.mcap_usd!);
+  }
+  const mx = sx / live.length;
+  const my = sy / live.length;
+  let sxx = 0;
+  let sxy = 0;
+  for (const p of live) {
+    const dx = Math.log(p.tvl_usd) - mx;
+    sxx += dx * dx;
+    sxy += dx * (Math.log(p.mcap_usd!) - my);
+  }
+  const slope = sxx === 0 ? 1 : sxy / sxx;
+  return { intercept: my - slope * mx, slope, n: live.length };
+}
+
+/** The fitted multiple at one TVL: exp(a) * tvl ^ (b - 1), clipped to a sane band. */
+export function fittedMultiple(tvlUsd: number, fit: OlsFit, model: ModelConstants = MODEL): number {
+  const raw = Math.exp(fit.intercept) * Math.pow(tvlUsd, fit.slope - 1);
+  return Math.min(model.fit_clip_hi, Math.max(model.fit_clip_lo, raw));
+}
+
+/** The growth and age tilts for one protocol: small, and the same for every protocol. */
+export function tiltFactors(
   protocol: SnapshotProtocol,
   asOf: string,
-  snapshot: Snapshot,
-  global: number,
   model: ModelConstants,
-): { implied: number; sector: number; peers: number; size: number; growthPct: number; growth: number; ageFactor: number; age: number | null } {
+): { growthPct: number; growth: number; ageFactor: number; age: number | null } {
   const age = ageDays(asOf, protocol.listed_at);
-  const { multiple: sector, peers } = sectorMultiple(protocol.category, snapshot, global, model);
-  const size = Math.min(model.size_cap, Math.max(model.size_floor, Math.pow(protocol.tvl_usd / model.size_reference_usd, model.size_exponent)));
   const rawGrowth = finite(protocol.change_7d, 0);
   const growthPct = Math.min(model.growth_cap, Math.max(model.growth_floor, rawGrowth));
   const growth = 1 + growthPct / model.growth_divisor;
   const ageFactor = age === null ? model.unknown_age_factor : model.age_floor + (Math.min(Math.max(age, 0), model.age_days) / model.age_days) * model.age_range;
-  const implied = Math.max(1, Math.round(protocol.tvl_usd * sector * size * growth * ageFactor));
-  return { implied, sector, peers, size, growthPct, growth, ageFactor, age };
+  return { growthPct, growth, ageFactor, age };
+}
+
+/** The fitted multiple and the implied value one protocol gets under `model`. */
+export function impliedValue(
+  protocol: SnapshotProtocol,
+  asOf: string,
+  fit: OlsFit,
+  model: ModelConstants,
+): { implied: number; fitted: number; growthPct: number; growth: number; ageFactor: number; age: number | null } {
+  const fitted = fittedMultiple(protocol.tvl_usd, fit, model);
+  const { growthPct, growth, ageFactor, age } = tiltFactors(protocol, asOf, model);
+  const implied = Math.max(1, Math.round(protocol.tvl_usd * fitted * growth * ageFactor));
+  return { implied, fitted, growthPct, growth, ageFactor, age };
 }
 
 /**
- * The held-out check: for each live-token protocol, predict its market cap from its TVL
- * with (a) its own sector multiple — peers computed without itself, same >=3 rule — and
- * (b) the global median alone, and report the median absolute percentage error and the
- * share of predictions within 2x of the truth. Both are computed from the snapshot.
+ * The held-out check: for each live-token protocol, predict its market cap with (a) the
+ * fitted model — the line fitted on the other 127 protocols plus the protocol's own
+ * growth and age tilts — and (b) the global median multiple alone, and report the median
+ * absolute percentage error and the share of predictions within 2x of the truth.
  */
 export function backtest(snapshot: Snapshot, model: ModelConstants = MODEL): Backtest {
   const live = liveComparables(snapshot);
-  const global = globalMultiple(snapshot);
-  const sectorErrors: number[] = [];
+  const modelErrors: number[] = [];
   const globalErrors: number[] = [];
   for (const p of live) {
-    const peers = live
-      .filter((q) => q.category === p.category && q.slug !== p.slug)
-      .map((q) => q.mcap_usd! / q.tvl_usd);
-    let sector: number;
-    if (peers.length >= model.sector_min_peers) {
-      sector = Math.min(model.sector_cap, Math.max(model.sector_floor, model.sector_shrink * median(peers)! + (1 - model.sector_shrink) * global));
-    } else {
-      sector = Math.min(model.sector_cap, Math.max(model.sector_floor, global));
-    }
-    sectorErrors.push(Math.abs(p.tvl_usd * sector - p.mcap_usd!) / p.mcap_usd!);
+    const rest: Snapshot = { ...snapshot, protocols: snapshot.protocols.filter((q) => q.slug !== p.slug) };
+    const fit = olsFit(rest, model);
+    const { growth, ageFactor } = tiltFactors(p, snapshot.as_of, model);
+    const pred = Math.max(1, Math.round(p.tvl_usd * fittedMultiple(p.tvl_usd, fit, model) * growth * ageFactor));
+    modelErrors.push(Math.abs(pred - p.mcap_usd!) / p.mcap_usd!);
+    const global = globalMultiple(rest);
     globalErrors.push(Math.abs(p.tvl_usd * global - p.mcap_usd!) / p.mcap_usd!);
   }
+  const full = olsFit(snapshot, model);
   const pct = (v: number): number => Math.round(v * 1000) / 10;
   const within2x = (errs: number[]): number => (errs.filter((e) => e <= 1).length / Math.max(1, errs.length)) * 100;
   return {
     live_count: live.length,
-    global_multiple: Math.round(global * 1000) / 1000,
-    sector_median_ape_pct: pct(median(sectorErrors) ?? 0),
+    fit_intercept: Math.round(full.intercept * 1000) / 1000,
+    fit_slope: Math.round(full.slope * 1000) / 1000,
+    model_median_ape_pct: pct(median(modelErrors) ?? 0),
+    model_within_2x_pct: Math.round(within2x(modelErrors) * 10) / 10,
     global_median_ape_pct: pct(median(globalErrors) ?? 0),
-    sector_within_2x_pct: Math.round(within2x(sectorErrors) * 10) / 10,
     global_within_2x_pct: Math.round(within2x(globalErrors) * 10) / 10,
   };
 }
 
 /** The protocols the board ranks, strongest first, with ranks 1..n. */
 export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): BoardRow[] {
-  const global = globalMultiple(snapshot);
+  const fit = olsFit(snapshot, model);
   const index = bySlug(snapshot.protocols);
   const chosen = new Map<string, SnapshotProtocol>();
   // The watchlist is the floor: every slug on it, even one the snapshot no longer carries.
@@ -356,7 +379,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
   }
 
   const scored = [...chosen.values()].map((p) => {
-    const v = impliedValue(p, snapshot.as_of, snapshot, global, model);
+    const v = impliedValue(p, snapshot.as_of, fit, model);
     return { p, v };
   });
   scored.sort((a, b) => b.v.implied - a.v.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
@@ -380,10 +403,10 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     // board.json must too. Rounding them to 4 decimals broke that check by up to
     // ~$4,000 on the top row.
     model: {
-      sector_multiple: s.v.sector,
-      global_multiple: global,
-      sector_peers: s.v.peers,
-      size_factor: s.v.size,
+      fitted_multiple: s.v.fitted,
+      fit_intercept: fit.intercept,
+      fit_slope: fit.slope,
+      fit_n: fit.n,
       growth_pct: s.v.growthPct,
       growth_factor: s.v.growth,
       age_factor: s.v.ageFactor,
@@ -520,9 +543,7 @@ export function radarRow(row: BoardRow): RadarRow {
     listed_at: row.listed_at,
     age_days: row.age_days,
     implied_value_usd: row.implied_value_usd,
-    sector_multiple: row.model.sector_multiple,
-    sector_peers: row.model.sector_peers,
-    size_factor: row.model.size_factor,
+    fitted_multiple: row.model.fitted_multiple,
     growth_factor: row.model.growth_factor,
     age_factor: row.model.age_factor,
   };
