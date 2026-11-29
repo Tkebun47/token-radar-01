@@ -1,4 +1,4 @@
-// Token Radar, radar-2. It reads window.RADAR (written beside dashboard/ by main.ts) and
+// Token Radar, radar-4. It reads window.RADAR (written beside dashboard/ by main.ts) and
 // renders the ranked board, a filterable table, a per-protocol detail drawer with the model's
 // own inputs and the protocol's farm plan. No network: every byte it shows is in data.js.
 (function () {
@@ -59,6 +59,29 @@
   // The farm plan is the same derivation main.ts writes to board.json: category, chains, TVL
   // and age decide the action, the capital, the hold and every cost and time.
   function chainOf(p) { return p.chains && p.chains.length > 0 ? p.chains[0] : 'its main chain'; }
+  // The chains whose transactions cost cents, not dollars: Ethereum L2s and their kin.
+  var L2_CHAINS = {
+    'abstract': 1, 'apechain': 1, 'arbitrum': 1, 'arbitrum nova': 1, 'astar zkevm': 1, 'base': 1,
+    'bevm': 1, 'bevm canary': 1, 'bitlayer': 1, 'blast': 1, 'bob': 1, 'boba': 1, 'boba_avax': 1,
+    'boba_bnb': 1, 'botanix': 1, 'bsquared': 1, 'citrea': 1, 'codex': 1, 'corn': 1,
+    'cronos zkevm': 1, 'degen': 1, 'ethereal': 1, 'etherlink': 1, 'fraxtal': 1, 'goat': 1,
+    'hemi': 1, 'immutable zkevm': 1, 'ink': 1, 'katana': 1, 'kroma': 1, 'lens': 1, 'linea': 1,
+    'lisk': 1, 'mantle': 1, 'manta': 1, 'megaeth': 1, 'mezo': 1, 'merlin': 1, 'metal l2': 1,
+    'metis': 1, 'mint': 1, 'mode': 1, 'morph': 1, 'op_bnb': 1, 'optimism': 1, 'polygon': 1,
+    'polygon zkevm': 1, 'reya network': 1, 'robinhood chain': 1, 'rsk': 1, 'scroll': 1,
+    'soneium': 1, 'sophon': 1, 'stacks': 1, 'starknet': 1, 'swellchain': 1, 'tac': 1, 'taiko': 1,
+    'unichain': 1, 'world chain': 1, 'xai': 1, 'x layer': 1, 'zircuit': 1, 'zksync era': 1, 'zora': 1
+  };
+  // What one transaction costs on a chain: Ethereum is $5 to $15, an L2 about $0.25,
+  // Solana about $0.05, any other chain about $1. Must match lib/model.ts exactly:
+  // the page's farm plan and board.json's farm_steps are the same derivation.
+  function gasFor(chain) {
+    var c = (chain || '').toLowerCase();
+    if (c === 'ethereum') return '$5 to $15';
+    if (c === 'solana') return '$0.05';
+    if (L2_CHAINS[c]) return '$0.25';
+    return '$1';
+  }
   function capitalFor(p) {
     if (p.tvl_usd >= 5e9) return 250;
     if (p.tvl_usd >= 1e9) return 150;
@@ -107,17 +130,18 @@
   }
   function farmSteps(p) {
     var chain = chainOf(p);
+    var gas = gasFor(chain);
     var capital = capitalFor(p);
     var hold = holdDaysFor(p.age_days);
     var second = p.chains && p.chains.length > 1 ? p.chains[1] : null;
     var secondStep = second !== null
-      ? { text: 'Repeat a smaller position of $' + Math.max(10, Math.round(capital / 2)) + ' on ' + second + ', so the wallet is active on two of the protocol\'s chains.', cost: '$' + Math.max(10, Math.round(capital / 2)) + ' of capital and about $3 of gas', time: '15 minutes' }
-      : { text: 'Do a second qualifying action on ' + chain + ' in the same week, such as a swap or a vote, so the wallet shows more than one kind of use.', cost: 'about $2 of gas', time: '10 minutes' };
+      ? { text: 'Repeat a smaller position of $' + Math.max(10, Math.round(capital / 2)) + ' on ' + second + ', so the wallet is active on two of the protocol\'s chains.', cost: '$' + Math.max(10, Math.round(capital / 2)) + ' of capital and about ' + gasFor(second) + ' of gas', time: '15 minutes' }
+      : { text: 'Do a second qualifying action on ' + chain + ' in the same week, such as a swap or a vote, so the wallet shows more than one kind of use.', cost: 'about ' + gas + ' of gas', time: '10 minutes' };
     return [
-      { text: 'Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.', cost: 'under $3 of gas for the first transaction', time: '5 minutes' },
-      { text: actionFor(p, capital, chain), cost: '$' + capital + ' of capital and about $' + (capital >= 150 ? 8 : 4) + ' of gas', time: '15 minutes to set up' },
+      { text: 'Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.', cost: 'about ' + gas + ' of gas for the first transaction', time: '5 minutes' },
+      { text: actionFor(p, capital, chain), cost: '$' + capital + ' of capital and about ' + gas + ' of gas', time: '15 minutes to set up' },
       secondStep,
-      { text: 'Each week, ' + weeklyFor(p) + ' so the wallet is active in more than one snapshot.', cost: 'about $2 of gas a week', time: '10 minutes a week' },
+      { text: 'Each week, ' + weeklyFor(p) + ' so the wallet is active in more than one snapshot.', cost: 'about ' + gas + ' of gas a week', time: '10 minutes a week' },
       { text: 'Hold the position for at least ' + hold + ' days so the activity is counted in more than one snapshot.', cost: 'the $' + capital + ' stays in the position', time: hold + ' days' },
       { text: "Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes.", cost: 'no fee to check, and never pay to claim', time: '10 minutes' },
       { text: 'Write the wallet, the dates and every transaction in a farm log, then plan the exit: unwind in two parts so one failed transaction never strands the whole position.', cost: 'nothing but the log', time: '5 minutes' }
@@ -364,6 +388,34 @@
       ),
       el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': the same function scores every protocol. The page recomputes this row as ' + fmtUsd(recomputed) + (recomputed === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.') + ' This is an estimate, not a price, and not a prediction that a token will launch.' })
     ));
+    // Live-token comparables: the three protocols that already trade and sit closest
+    // to this row's TVL. They are picked by TVL distance alone — never because
+    // their multiple is near the fitted one — so the table is an honest check on
+    // the fit, not a cherry-picked defence of it.
+    var comps = row.comparables || [];
+    if (comps.length > 0) {
+      var mults = comps.map(function (c) { return c.multiple; }).sort(function (a, b) { return a - b; });
+      var medianMult = mults[Math.floor(mults.length / 2)];
+      dialog.appendChild(el('section', { class: 'detail-section' },
+        el('h3', { text: 'Live-token comparables' }),
+        el('p', { class: 'sub', text: 'The ' + comps.length + ' live-token protocols closest in TVL to this row. Their multiples are what the market actually pays at a similar size — the fitted multiple above is the model smoothing all ' + DATA.backtest.live_count + ' live protocols.' }),
+        el('div', { class: 'table-wrap' },
+          el('table', null,
+            el('thead', null, el('tr', null,
+              el('th', { scope: 'col', text: 'Protocol' }),
+              el('th', { scope: 'col', text: 'TVL' }),
+              el('th', { scope: 'col', text: 'Market cap' }),
+              el('th', { scope: 'col', text: 'Multiple' }))),
+            el('tbody', null, comps.map(function (c) {
+              return el('tr', null,
+                el('td', null, el('b', { text: c.name })),
+                el('td', { class: 'num', text: fmtUsd(c.tvl_usd) }),
+                el('td', { class: 'num', text: fmtUsd(c.mcap_usd) }),
+                el('td', { class: 'num', text: c.multiple.toFixed(2) + 'x' }));
+            })))),
+        el('p', { class: 'sub', text: 'Median comparable multiple ' + medianMult.toFixed(2) + 'x (range ' + mults[0].toFixed(2) + 'x–' + mults[mults.length - 1].toFixed(2) + 'x) against this row’s fitted ' + row.fitted_multiple.toFixed(2) + 'x. A fitted multiple far above the comparables means the model is generous at this size; far below means it is cautious.' })
+      ));
+    }
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Farm plan' }),
       el('ol', { class: 'steps' }, steps.map(function (s) {

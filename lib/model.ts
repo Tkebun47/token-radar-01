@@ -1,4 +1,4 @@
-// The token radar's model, radar-3: one snapshot of the protocol universe in, one ranked board out.
+// The token radar's model, radar-4: one snapshot of the protocol universe in, one ranked board out.
 //
 // The board ranks every clean pre-token protocol in the snapshot — 198 of them, the 40 on the
 // watchlist plus 158 more below the floor or above it but off the list — never a TVL top-N cut.
@@ -88,7 +88,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it. */
-export const MODEL_VERSION = 'radar-3';
+export const MODEL_VERSION = 'radar-4';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -145,6 +145,8 @@ export interface RadarRow {
   fitted_multiple: number;
   growth_factor: number;
   age_factor: number;
+  /** The live-token protocols nearest this row's TVL: the market's own answer at a similar size. */
+  comparables: Comparable[];
 }
 
 /** A live-token protocol: it already trades, so the board shows the market's own value. */
@@ -256,6 +258,40 @@ function liveComparables(snapshot: Snapshot): SnapshotProtocol[] {
 export function globalMultiple(snapshot: Snapshot): number {
   const all = liveComparables(snapshot).map((p) => p.mcap_usd! / p.tvl_usd);
   return median(all) ?? 0.25;
+}
+
+/** One live-token comparable: a protocol that already trades, near one row's TVL. */
+export interface Comparable {
+  name: string;
+  tvl_usd: number;
+  mcap_usd: number;
+  multiple: number;
+}
+
+/**
+ * The live-token protocols nearest one row's TVL, by |log TVL - log row TVL|.
+ * The rule is TVL distance alone: a comparable is never picked because its
+ * multiple is close to the fitted one, so the three names are an honest
+ * neighbourhood, not a cherry-picked defence of the fit. Ties break by slug,
+ * so the same snapshot always picks the same three. The multiple is rounded
+ * to 4 decimals for display; it is never used to score the row.
+ */
+export function nearestComparables(
+  row: { tvl_usd: number },
+  snapshot: Snapshot,
+  n: number = 3,
+): Comparable[] {
+  const logTvl = Math.log(row.tvl_usd);
+  return liveComparables(snapshot)
+    .map((p) => ({ p, dist: Math.abs(Math.log(p.tvl_usd) - logTvl) }))
+    .sort((a, b) => a.dist - b.dist || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0))
+    .slice(0, Math.max(0, n))
+    .map(({ p }) => ({
+      name: p.name,
+      tvl_usd: p.tvl_usd,
+      mcap_usd: p.mcap_usd!,
+      multiple: Math.round((p.mcap_usd! / p.tvl_usd) * 10000) / 10000,
+    }));
 }
 
 /** The log-log fit of market cap on TVL over a set of live-token protocols. */
@@ -477,14 +513,43 @@ function weeklyFor(p: SnapshotProtocol): string {
   return 'make one real transaction in the app, such as a deposit, a swap or a vote';
 }
 
+/** The chains whose transactions cost cents, not dollars: Ethereum L2s and their kin. */
+const L2_CHAINS = new Set([
+  'abstract', 'apechain', 'arbitrum', 'arbitrum nova', 'astar zkevm', 'base', 'bevm', 'bevm canary',
+  'bitlayer', 'blast', 'bob', 'boba', 'boba_avax', 'boba_bnb', 'botanix', 'bsquared', 'citrea',
+  'codex', 'corn', 'cronos zkevm', 'degen', 'ethereal', 'etherlink', 'fraxtal', 'goat', 'hemi',
+  'immutable zkevm', 'ink', 'katana', 'kroma', 'lens', 'linea', 'lisk', 'mantle', 'manta',
+  'megaeth', 'mezo', 'merlin', 'metal l2', 'metis', 'mint', 'mode', 'morph', 'op_bnb', 'optimism',
+  'polygon', 'polygon zkevm', 'reya network', 'robinhood chain', 'rsk', 'scroll', 'soneium',
+  'sophon', 'stacks', 'starknet', 'swellchain', 'tac', 'taiko', 'unichain', 'world chain', 'xai',
+  'x layer', 'zircuit', 'zksync era', 'zora',
+]);
+
+/**
+ * What one transaction costs on a chain, as a farm plan states it: Ethereum
+ * is $5 to $15 a transaction, an L2 is about $0.25, Solana about $0.05, and
+ * any other chain about $1. The old plan quoted one flat gas figure for every
+ * chain, which was too high on an L2 and too low on Ethereum at the same time.
+ */
+function gasFor(chain: string): string {
+  const c = chain.toLowerCase();
+  if (c === 'ethereum') return '$5 to $15';
+  if (c === 'solana') return '$0.05';
+  if (L2_CHAINS.has(c)) return '$0.25';
+  return '$1';
+}
+
 /**
  * A protocol's farm plan: seven steps, each an action with a cost and a time. The plan is
  * derived from the protocol's own record (category, chains, TVL, age), never from a
  * hand-written list of names. The second chain, when the protocol runs on more than one,
  * gets its own smaller position, so a multi-chain protocol is farmed on more than one chain.
+ * Gas is chain-aware: the same plan costs $5 to $15 a transaction on Ethereum and about
+ * $0.25 on an L2, so the plan never quotes L2 gas on Ethereum or Ethereum gas on an L2.
  */
 export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const chain = chainOf(p);
+  const gas = gasFor(chain);
   const capital = capitalFor(p);
   const hold = holdDaysFor(age);
   const action = actionFor(p, capital, chain);
@@ -493,19 +558,19 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
     second !== null
       ? {
           text: `Repeat a smaller position of $${Math.max(10, Math.round(capital / 2))} on ${second}, so the wallet is active on two of the protocol's chains.`,
-          cost: `$${Math.max(10, Math.round(capital / 2))} of capital and about $3 of gas`,
+          cost: `$${Math.max(10, Math.round(capital / 2))} of capital and about ${gasFor(second)} of gas`,
           time: '15 minutes',
         }
       : {
           text: `Do a second qualifying action on ${chain} in the same week, such as a swap or a vote, so the wallet shows more than one kind of use.`,
-          cost: 'about $2 of gas',
+          cost: `about ${gas} of gas`,
           time: '10 minutes',
         };
   return [
-    { text: `Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.`, cost: 'under $3 of gas for the first transaction', time: '5 minutes' },
-    { text: action, cost: `$${capital} of capital and about $${capital >= 150 ? 8 : 4} of gas`, time: '15 minutes to set up' },
+    { text: `Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.`, cost: `about ${gas} of gas for the first transaction`, time: '5 minutes' },
+    { text: action, cost: `$${capital} of capital and about ${gas} of gas`, time: '15 minutes to set up' },
     secondStep,
-    { text: `Each week, ${weeklyFor(p)} so the wallet is active in more than one snapshot.`, cost: 'about $2 of gas a week', time: '10 minutes a week' },
+    { text: `Each week, ${weeklyFor(p)} so the wallet is active in more than one snapshot.`, cost: `about ${gas} of gas a week`, time: '10 minutes a week' },
     { text: `Hold the position for at least ${hold} days so the activity is counted in more than one snapshot.`, cost: `the $${capital} stays in the position`, time: `${hold} days` },
     { text: `Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes.`, cost: 'no fee to check, and never pay to claim', time: '10 minutes' },
     { text: `Write the wallet, the dates and every transaction in a farm log, then plan the exit: unwind in two parts so one failed transaction never strands the whole position.`, cost: 'nothing but the log', time: '5 minutes' },
@@ -530,7 +595,7 @@ export function liveRows(snapshot: Snapshot): LiveRow[] {
 }
 
 /** A board row's compact form for data.js, with the farm plan generated in the page. */
-export function radarRow(row: BoardRow): RadarRow {
+export function radarRow(row: BoardRow, comparables: Comparable[]): RadarRow {
   return {
     rank: row.rank,
     slug: row.slug,
@@ -546,6 +611,7 @@ export function radarRow(row: BoardRow): RadarRow {
     fitted_multiple: row.model.fitted_multiple,
     growth_factor: row.model.growth_factor,
     age_factor: row.model.age_factor,
+    comparables,
   };
 }
 
@@ -566,7 +632,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     early_size: early,
     live_size: live.length,
     backtest: backtest(snapshot, model),
-    rows: board.map(radarRow),
+    rows: board.map((r) => radarRow(r, nearestComparables(r, snapshot, 3))),
     live,
   };
   return { board, radar };

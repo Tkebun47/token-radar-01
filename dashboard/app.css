@@ -1,4 +1,4 @@
-/* Token Radar, radar-2 theme. One palette, two radii, two families: deep navy canvas,
+/* Token Radar, radar-4 theme. One palette, two radii, two families: deep navy canvas,
    teal for the radar, amber for implied value, everything else spacing and a hairline. */
 :root {
   --canvas: #0a0f1e;
@@ -97,6 +97,10 @@ tbody tr[data-selected="true"] { background: rgba(45, 212, 191, 0.10); }
 .detail .sub { margin-top: var(--s1); }
 .detail-section { margin-top: var(--s5); padding-top: var(--s4); border-top: 1px solid var(--border); }
 .detail-section h3 { margin-bottom: var(--s2); }
+.detail-section .table-wrap { margin-top: var(--s3); }
+.detail table { font-size: 13px; }
+.detail th, .detail td { padding: 6px 8px; }
+.detail .sub { margin-top: var(--s2); }
 .equation { display: grid; gap: var(--s2); font-family: var(--font-num); font-size: 13px; }
 .equation div { display: flex; justify-content: space-between; gap: var(--s3); }
 .equation span { color: var(--muted); }
